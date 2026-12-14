@@ -1,0 +1,60 @@
+{
+  "site": {
+    "title": "示例刷题网站",
+    "subtitle": "选择题 / 填空题 / 章节筛选",
+    "logo": "题"
+  },
+  "subjects": {
+    "demo": {
+      "name": "示例科目",
+      "chapters": ["第一章 基本概念", "第二章 计算"],
+      "examAt": "2027-01-05T23:59:59"
+    }
+  },
+  "questions": [
+    {
+      "id": "DEMO-C01",
+      "subject": "demo",
+      "chapter": "第一章 基本概念",
+      "kind": "choice",
+      "question": "电流的国际单位是（ ）。",
+      "options": ["伏特", "安培", "欧姆", "瓦特"],
+      "answer": 1,
+      "analysis": "电流的单位是安培，符号为 A。",
+      "knowledge": "电路基本物理量",
+      "mock": true
+    },
+    {
+      "id": "DEMO-C02",
+      "subject": "demo",
+      "chapter": "第一章 基本概念",
+      "kind": "choice",
+      "question": "下列属于电压单位的是（ ）。",
+      "options": ["A", "V", "Ω", "W"],
+      "answer": "B",
+      "analysis": "电压单位为伏特，符号 V。"
+    },
+    {
+      "id": "DEMO-F01",
+      "subject": "demo",
+      "chapter": "第二章 计算",
+      "kind": "fill",
+      "question": "欧姆定律的表达式为 U = ____。",
+      "answer": ["IR", "I*R", "I R"],
+      "analysis": "线性电阻上的电压等于电流与电阻的乘积。",
+      "knowledge": "欧姆定律"
+    },
+    {
+      "id": "DEMO-F02",
+      "subject": "demo",
+      "chapter": "第二章 计算",
+      "kind": "fill",
+      "question": "请写出功率因数的定义：有功功率与____功率之比。",
+      "answer": {
+        "accepted": ["视在"],
+        "must": ["视在"]
+      },
+      "analysis": "cosφ = P/S，其中 S 为视在功率。"
+    }
+  ]
+}
