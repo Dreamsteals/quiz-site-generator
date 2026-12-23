@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Validate quiz JSON, embed local images, and inject data into the HTML template."""
+"""Validate a quiz JSON, embed local images, and inject it into the v2 template.
+
+The generated page is a self-contained static site. Question field aliases
+(question/subject/chapter/options/...) and answer forms (letters, arrays,
+accepted/must/any) are normalized in the browser bootstrap, so this builder
+focuses on validation, image embedding, exam-time checks and JSON injection.
+"""
 from __future__ import annotations
 
 import argparse
@@ -11,13 +17,12 @@ from datetime import datetime
 from pathlib import Path
 
 MIME = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
 }
+CHOICE_KINDS = {"choice", "judge", "truefalse", "tf", "multi"}
+FILL_KINDS = {"fill", "blank"}
+ESSAY_KINDS = {"essay", "qa", "subjective", "shortanswer"}
 
 
 def fail(msg: str) -> None:
@@ -36,6 +41,7 @@ def embed_image(value, base_dir: Path, errors: list[str], qid: str, field: str):
         return value
     if value.startswith(("data:", "http://", "https://", "//")):
         return value
+    # 允许图片位于题库同级的 assets 目录；相对路径按 JSON 文件目录解析。
     p = (base_dir / value).resolve()
     if not p.exists():
         errors.append(f"{qid}.{field} 图片不存在：{value}")
@@ -58,131 +64,120 @@ def normalize_exam_at(value, sid: str):
     return value
 
 
-def normalize_question(raw: dict, index: int, base_dir: Path, errors: list[str], warnings: list[str]):
-    if not isinstance(raw, dict):
-        fail(f"第 {index + 1} 题不是对象")
-    qid = str(raw.get("id") or f"Q{index + 1:03d}")
-    q = {
-        "id": qid,
-        "sub": str(raw.get("subject") or raw.get("sub") or "default"),
-        "ch": str(raw.get("chapter") or raw.get("ch") or "综合"),
-        "kind": str(raw.get("kind") or "choice").lower(),
-        "q": str(raw.get("question") or raw.get("q") or ""),
-        "img": embed_image(raw.get("image") or raw.get("img"), base_dir, errors, qid, "image"),
-        "analysis": str(raw.get("analysis") or raw.get("ana") or "").strip(),
-        "knowledge": str(raw.get("knowledge") or raw.get("kp") or "").strip(),
-        "tip": str(raw.get("tip") or "").strip(),
-        "mock": bool(raw.get("mock", False)),
-        "source": str(raw.get("source") or raw.get("src") or "").strip(),
-    }
-    if not q["q"]:
-        errors.append(f"{qid} 缺少 question")
+def answer_letters(ans):
+    """返回答案字母集合（仅用于越界校验）。"""
+    if isinstance(ans, str):
+        return [c for c in ans.strip().upper() if "A" <= c <= "Z"]
+    if isinstance(ans, list):
+        out = []
+        for x in ans:
+            if isinstance(x, str):
+                out.extend(c for c in x.strip().upper() if "A" <= c <= "Z")
+            elif isinstance(x, int):
+                out.append(x)
+        return out
+    return [ans]
 
-    kind = q["kind"]
-    if kind in ("judge", "truefalse", "tf"):
-        q["kind"] = "choice"
-        q["options"] = raw.get("options") or ["正确", "错误"]
-        ans = raw.get("answer", raw.get("ans"))
-        if isinstance(ans, bool):
-            q["ans"] = 0 if ans else 1
-        elif isinstance(ans, str) and ans.strip() in ("正确", "对", "true", "T", "A", "0"):
-            q["ans"] = 0
-        else:
-            q["ans"] = 1
-    elif kind == "choice":
-        options = raw.get("options") or raw.get("opts")
+
+def validate_question(raw: dict, index: int, base_dir: Path, errors: list[str]):
+    qid = str(raw.get("id") or raw.get("qid") or f"Q{index + 1:03d}")
+    q = dict(raw)
+    q["id"] = qid
+
+    question = raw.get("question") if raw.get("question") is not None else raw.get("q")
+    if question is None or not str(question).strip():
+        errors.append(f"{qid} 缺少 question/q 题干")
+
+    kind = str(raw.get("kind") or raw.get("type") or "choice").strip().lower()
+    q["kind"] = kind
+
+    # 图片内嵌（同时处理标准字段与引擎字段）。
+    for field in ("image", "img"):
+        if raw.get(field):
+            q[field] = embed_image(raw[field], base_dir, errors, qid, field)
+    for list_field, target in (("optionImages", "optImgs"), ("optImgs", "optImgs")):
+        vals = raw.get(list_field)
+        if isinstance(vals, list):
+            q[target] = [embed_image(x, base_dir, errors, qid, f"{list_field}[{i}]")
+                         for i, x in enumerate(vals)]
+
+    options = raw.get("options") if raw.get("options") is not None else raw.get("opts")
+    answer = raw.get("answer") if raw.get("answer") is not None else raw.get("ans")
+
+    if kind in CHOICE_KINDS:
         if not isinstance(options, list) or len(options) < 2:
-            errors.append(f"{qid} 选择题需要至少两个 options")
-            options = options or []
-        q["options"] = [str(x) for x in options]
-        ans = raw.get("answer", raw.get("ans"))
-        if isinstance(ans, str) and re.fullmatch(r"[A-Za-z]", ans.strip()):
-            ans = ord(ans.strip().upper()) - ord("A")
-        if not isinstance(ans, int) or ans < 0 or ans >= len(q["options"]):
-            errors.append(f"{qid} 选择题 answer 越界或缺失：{ans!r}")
-            ans = 0
-        q["ans"] = ans
-        opt_imgs = raw.get("optionImages") or raw.get("optImgs")
-        if opt_imgs:
-            if not isinstance(opt_imgs, list) or len(opt_imgs) != len(q["options"]):
-                errors.append(f"{qid} optionImages 数量与 options 不一致")
-            else:
-                q["optionImages"] = [
-                    embed_image(x, base_dir, errors, qid, f"optionImages[{i}]")
-                    for i, x in enumerate(opt_imgs)
-                ]
-    elif kind == "fill":
-        q["kind"] = "fill"
-        answer = raw.get("answer", raw.get("ans"))
-        accepted: list[str] = []
-        must: list[str] = []
-        any_words: list[str] = []
-        if isinstance(answer, dict):
-            accepted = answer.get("accepted") or answer.get("alts") or []
-            must = answer.get("must") or []
-            any_words = answer.get("any") or []
-        elif isinstance(answer, list):
-            accepted = answer
-        elif answer is not None:
-            accepted = [answer]
+            errors.append(f"{qid} 选择题/判断题需要至少两个 options/opts")
         else:
-            # 兼容旧结构：opts 是答案数组，ans 是下标。
-            opts = raw.get("options") or raw.get("opts") or []
-            ans = raw.get("ans")
-            if isinstance(ans, int) and 0 <= ans < len(opts):
-                accepted = [opts[ans]]
-            elif opts:
-                accepted = opts
-        accepted = [str(x) for x in accepted if str(x).strip()]
-        must = [str(x) for x in must if str(x).strip()]
-        any_words = [str(x) for x in any_words if str(x).strip()]
-        if not accepted and not must and not any_words:
-            errors.append(f"{qid} 填空题缺少 answer")
-        q["accepted"] = accepted
-        if must:
-            q["must"] = must
-        if any_words:
-            q["any"] = any_words
-        # 兼容旧模板字段。
-        q["options"] = accepted or [""]
-        q["ans"] = 0
-    else:
-        errors.append(f"{qid} 未知 kind：{kind}")
+            n = len(options)
+            if kind == "multi":
+                if answer is None:
+                    errors.append(f"{qid} 多选题缺少 answer（应为下标数组，如 [0,2]）")
+                else:
+                    vals = answer if isinstance(answer, list) else [answer]
+                    for v in vals:
+                        if isinstance(v, str) and re.fullmatch(r"[A-Za-z]+", v.strip()):
+                            idx = ord(v.strip().upper()[0]) - 65
+                        elif isinstance(v, int):
+                            idx = v
+                        else:
+                            idx = None
+                        if idx is None or idx < 0 or idx >= n:
+                            errors.append(f"{qid} 多选答案越界或无法识别：{v!r}")
+            else:
+                if answer is None:
+                    errors.append(f"{qid} 选择题缺少 answer/ans")
+                else:
+                    if isinstance(answer, str) and re.fullmatch(r"[A-Za-z]+", answer.strip()):
+                        idx = ord(answer.strip().upper()[0]) - 65
+                    elif isinstance(answer, int):
+                        idx = answer
+                    else:
+                        idx = None
+                    if idx is None or idx < 0 or idx >= n:
+                        errors.append(f"{qid} 选择题答案越界或无法识别：{answer!r}")
 
-    if raw.get("difficulty"):
-        q["difficulty"] = str(raw["difficulty"])
+    elif kind in FILL_KINDS:
+        has_answer = answer not in (None, "", [], {})
+        has_keywords = any(raw.get(k) for k in ("accepted", "alts", "must", "any"))
+        if not has_answer and not has_keywords:
+            errors.append(f"{qid} 填空题缺少 answer（或 accepted/must/any 关键词）")
+
+    elif kind in ESSAY_KINDS:
+        # 大题允许参考答案为空：页面会显示“参考答案暂缺”，不判对错。
+        q["kind"] = "essay"
+
+    else:
+        errors.append(f"{qid} 未知 kind：{kind}（支持 choice/multi/fill/essay）")
+
     return q
 
 
 def build(data, json_path: Path):
     base_dir = json_path.parent
     errors: list[str] = []
-    warnings: list[str] = []
 
     if isinstance(data, list):
-        raw_questions = data
-        site = {}
-        subjects = {}
+        raw_questions, site, subjects = data, {}, {}
     elif isinstance(data, dict):
         raw_questions = data.get("questions") or data.get("items") or []
         site = data.get("site") or {}
         subjects = data.get("subjects") or {}
     else:
-        fail("JSON 顶层必须是数组或包含 questions 的对象")
+        fail("JSON 顶层必须是数组，或包含 questions 数组的对象")
 
     if not isinstance(raw_questions, list):
         fail("questions 必须是数组")
 
-    questions = []
-    seen = set()
+    questions, seen = [], set()
     for i, raw in enumerate(raw_questions):
-        q = normalize_question(raw, i, base_dir, errors, warnings)
+        if not isinstance(raw, dict):
+            fail(f"第 {i + 1} 题不是对象")
+        q = validate_question(raw, i, base_dir, errors)
         if q["id"] in seen:
             errors.append(f"题目 ID 重复：{q['id']}")
         seen.add(q["id"])
         questions.append(q)
 
-    # 科目元数据补全。
     normalized_subjects = {}
     for sid, meta in subjects.items():
         if not isinstance(meta, dict):
@@ -192,24 +187,22 @@ def build(data, json_path: Path):
         if not isinstance(chapters, list):
             errors.append(f"subjects.{sid}.chapters 必须是数组")
             chapters = []
-        normalized_subjects[sid] = {
+        normalized_subjects[str(sid)] = {
             "name": str(meta.get("name") or sid),
             "chapters": [str(x) for x in chapters],
-            "examAt": normalize_exam_at(meta.get("examAt"), sid),
+            "examAt": normalize_exam_at(meta.get("examAt"), str(sid)),
         }
 
+    # 未显式给章节时，用题目中的章节自动补全。
     for q in questions:
-        sid = q["sub"]
+        sid = str(q.get("sub") or q.get("subject") or "default")
+        ch = str(q.get("ch") or q.get("chapter") or "综合")
         if sid not in normalized_subjects:
             normalized_subjects[sid] = {
-                "name": sid,
-                "chapters": sorted({x["ch"] for x in questions if x["sub"] == sid}),
-                "examAt": None,
+                "name": sid, "chapters": [], "examAt": None,
             }
-        else:
-            chapters = normalized_subjects[sid]["chapters"]
-            if q["ch"] not in chapters:
-                chapters.append(q["ch"])
+        if ch not in normalized_subjects[sid]["chapters"]:
+            normalized_subjects[sid]["chapters"].append(ch)
 
     if errors:
         for e in errors:
@@ -219,7 +212,7 @@ def build(data, json_path: Path):
     payload = {
         "site": {
             "title": str(site.get("title") or "刷题练习"),
-            "subtitle": str(site.get("subtitle") or "选择 / 填空 / 章节筛选"),
+            "subtitle": str(site.get("subtitle") or "选择 / 多选 / 填空 / 大题 · 章节筛选"),
             "logo": str(site.get("logo") or "题"),
             "symbols": site.get("symbols") or [
                 ["Ω", "φ", "ω", "π", "μ", "ε", "Δ", "∠", "°", "√", "∮", "cos", "sin"],
@@ -230,21 +223,21 @@ def build(data, json_path: Path):
         "subjects": normalized_subjects,
         "questions": questions,
     }
-    return payload, warnings
+    return payload
 
 
 def inject(template: str, payload) -> str:
-    marker = "/*__QUIZ_DATA__*/"
+    marker = "/*__QUIZ_DATA__*/null"
     if marker not in template:
-        fail("模板缺少注入标记 /*__QUIZ_DATA__*/")
+        fail("模板缺少注入标记 /*__QUIZ_DATA__*/null，请使用 2.0 模板")
     js = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    return template.replace(marker, "window.QUIZ_DATA = " + js + ";")
+    return template.replace(marker, js, 1)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Validate quiz JSON and build a self-contained site.")
+    parser = argparse.ArgumentParser(description="校验题库、内嵌图片并生成单文件刷题站。")
     parser.add_argument("questions", help="questions.json 路径")
-    parser.add_argument("--template", required=True, help="HTML 模板路径")
+    parser.add_argument("--template", required=True, help="assets/template/index.html 路径")
     parser.add_argument("--output", default="dist/index.html", help="输出 HTML 路径")
     args = parser.parse_args()
 
@@ -252,21 +245,17 @@ def main():
     template_path = Path(args.template).expanduser().resolve()
     output_path = Path(args.output).expanduser().resolve()
 
-    data = load_json(json_path)
-    payload, warnings = build(data, json_path)
-    template = template_path.read_text(encoding="utf-8")
-    html = inject(template, payload)
+    payload = build(load_json(json_path), json_path)
+    html = inject(template_path.read_text(encoding="utf-8"), payload)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(html, encoding="utf-8")
+    output_path.write_text(html, encoding="utf-8", newline="\n")
 
     counts = {}
     for q in payload["questions"]:
-        counts[q["kind"]] = counts.get(q["kind"], 0) + 1
+        counts[q.get("kind", "choice")] = counts.get(q.get("kind", "choice"), 0) + 1
     print(f"构建成功：{output_path}")
     print(f"题目总数：{len(payload['questions'])}；分布：{counts}")
     print(f"科目：{', '.join(payload['subjects'].keys())}")
-    for w in warnings:
-        print("WARNING:", w)
 
 
 if __name__ == "__main__":

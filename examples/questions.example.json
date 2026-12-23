@@ -1,13 +1,13 @@
 {
   "site": {
     "title": "示例刷题网站",
-    "subtitle": "选择题 / 填空题 / 章节筛选",
+    "subtitle": "选择 / 多选 / 填空 / 大题 · 章节筛选",
     "logo": "题"
   },
   "subjects": {
     "demo": {
       "name": "示例科目",
-      "chapters": ["第一章 基本概念", "第二章 计算"],
+      "chapters": ["第一章 基本概念", "第二章 计算与简答"],
       "examAt": "2027-01-05T23:59:59"
     }
   },
@@ -35,9 +35,20 @@
       "analysis": "电压单位为伏特，符号 V。"
     },
     {
+      "id": "DEMO-M01",
+      "subject": "demo",
+      "chapter": "第一章 基本概念",
+      "kind": "multi",
+      "question": "下列属于国际单位制基本量的有（ ）。",
+      "options": ["长度", "质量", "电流", "瓦特"],
+      "answer": [0, 1, 2],
+      "analysis": "长度、质量、电流是基本量；瓦特是功率的导出单位。",
+      "knowledge": "量纲与单位"
+    },
+    {
       "id": "DEMO-F01",
       "subject": "demo",
-      "chapter": "第二章 计算",
+      "chapter": "第二章 计算与简答",
       "kind": "fill",
       "question": "欧姆定律的表达式为 U = ____。",
       "answer": ["IR", "I*R", "I R"],
@@ -47,14 +58,24 @@
     {
       "id": "DEMO-F02",
       "subject": "demo",
-      "chapter": "第二章 计算",
+      "chapter": "第二章 计算与简答",
       "kind": "fill",
-      "question": "请写出功率因数的定义：有功功率与____功率之比。",
+      "question": "功率因数是有功功率与____功率之比。",
       "answer": {
         "accepted": ["视在"],
         "must": ["视在"]
       },
       "analysis": "cosφ = P/S，其中 S 为视在功率。"
+    },
+    {
+      "id": "DEMO-E01",
+      "subject": "demo",
+      "chapter": "第二章 计算与简答",
+      "kind": "essay",
+      "question": "简述欧姆定律，并说明它的适用条件。",
+      "answer": "欧姆定律：在线性电阻电路中，导体两端电压 U 与通过的电流 I 成正比，即 U=IR。\n适用条件：电阻值基本恒定的线性元件，且温度等外界条件基本不变；非线性元件（如二极管）不满足简单的正比关系。",
+      "analysis": "",
+      "knowledge": "欧姆定律的适用范围"
     }
   ]
 }
